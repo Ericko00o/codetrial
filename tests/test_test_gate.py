@@ -1359,32 +1359,25 @@ printf 'python:%s\\n' "$*" >> "$CALLS"
                 result, _ = self.run_lane("portable", replace=[ready, setup], env=env)
                 self.assertEqual("setup:task-tools" in result.stderr, expected)
 
-    def test_rust_uses_windows_task_tools_python(self):
+    def test_portable_keeps_bootstrap_python_when_setup_leaves_no_interpreter(self):
         with tempfile.TemporaryDirectory() as directory:
             tools = Path(directory) / "task tools"
-            python = tools / "Scripts/python.exe"
-            python.parent.mkdir(parents=True)
-            support.write_executable(
-                python,
-                """#!/bin/sh
-case "$2" in
-    *sys.version_info*) exit 0 ;;
-    "import cryptography") exit 0 ;;
-    *) exit 1 ;;
-esac
-""",
-            )
-            # No system Python can rescue a missed task-tools interpreter.
             result, gates = self.run_lane(
-                "rust",
+                "portable",
                 env={"PYTHON": "", "CODETRIAL_TASK_TOOLS": tools.as_posix()},
                 replace=[
-                    ("set -u\n", "set -u\nuname() { echo Windows_NT; }\n"),
-                    ('if python_ok "$candidate"; then', "if false; then"),
+                    ("set -u\n", "set -u\npython3() { return 0; }\n"),
+                    ('"$PYTHON" "$ROOT/scripts/problem_bank/runtime.py"', "true"),
+                    (
+                        "PYTHON=${PYTHON:-}\n",
+                        'PYTHON=${PYTHON:-}\necho "selected:$PYTHON"\n',
+                    ),
                 ],
             )
-            self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertIn("workspace-lints", gates)
+            self.assertEqual(result.returncode, 1, result.stderr)
+            self.assertIn("failed gates: task-tools", result.stderr)
+            self.assertIn("selected:python3", result.stdout.splitlines())
+            self.assertTrue(gates)
 
     def test_portable_uses_the_windows_python_setup_creates(self):
         # The environment does not exist until setup runs, so the path looked
@@ -1423,20 +1416,33 @@ esac
             )
 
     def test_rust_task_tools_with_both_layouts(self):
-        for platform, status, expected in (
-            ("Linux", 0, "bin/python"),
-            ("Windows_NT", 0, "Scripts/python.exe"),
-            ("Windows_NT", 1, "bin/python"),
+        for platform, version, crypto, expected in (
+            ("Linux", 0, 0, "bin/python"),
+            ("Windows_NT", 0, 0, "Scripts/python.exe"),
+            ("Windows_NT", 1, 0, "bin/python"),
+            ("Windows_NT", 0, 1, "bin/python"),
         ):
             with (
-                self.subTest(platform=platform, status=status),
+                self.subTest(platform=platform, version=version, crypto=crypto),
                 tempfile.TemporaryDirectory() as directory,
             ):
                 tools = Path(directory) / "task tools"
-                for path, code in (("bin/python", 0), ("Scripts/python.exe", status)):
+                for path, version_exit, crypto_exit in (
+                    ("bin/python", 0, 0),
+                    ("Scripts/python.exe", version, crypto),
+                ):
                     python = tools / path
                     python.parent.mkdir(parents=True)
-                    support.write_executable(python, f"#!/bin/sh\nexit {code}\n")
+                    support.write_executable(
+                        python,
+                        f"""#!/bin/sh
+case "$2" in
+    *sys.version_info*) exit {version_exit} ;;
+    "import cryptography") exit {crypto_exit} ;;
+    *) exit 1 ;;
+esac
+""",
+                    )
                 result, gates = self.run_lane(
                     "rust",
                     env={"PYTHON": "", "CODETRIAL_TASK_TOOLS": tools.as_posix()},

@@ -158,8 +158,9 @@ if [ -z "${PYTHON:-}" ]; then
     done
     if [ -n "${PYTHON:-}" ] && [ "$lane" != rust ] && [ "$lane" != browser ]; then
         if [ -n "${CODETRIAL_TASK_TOOLS:-}" ] || ! has_cryptography "$PYTHON"; then
-            if "$PYTHON" "$ROOT/scripts/problem_bank/runtime.py"; then
-                PYTHON=$(task_tools_python)
+            if "$PYTHON" "$ROOT/scripts/problem_bank/runtime.py" \
+                && TASK_PYTHON=$(task_tools_python); then
+                PYTHON=$TASK_PYTHON
             else
                 failed=" task-tools"
             fi
